@@ -3,10 +3,10 @@ name: Build K2P B1
 on:
   workflow_dispatch:
     inputs:
-      gpio_patch:
-        description: "打 K2P B1 GPIO 适配补丁（需先填 patch/k2p-b1.env）"
+      adapt:
+        description: "打 K2P B1 适配补丁（GPIO/端口顺序/裁 USB/机型名/中英文/NTP）"
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: write
@@ -18,7 +18,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-22.04
-    timeout-minutes: 300
+    timeout-minutes: 360
 
     steps:
       - name: Checkout
@@ -29,6 +29,7 @@ jobs:
           echo "BUILD_DATE=$(date +%Y%m%d)" >> $GITHUB_ENV
           df -h / | tail -1
           nproc
+          python3 -V
 
       - name: Install dependencies
         run: |
@@ -36,18 +37,32 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             build-essential bison flex gawk gettext autoconf automake libtool \
-            pkg-config bc zip unzip xz-utils cpio rsync file \
-            libncurses5-dev libssl-dev libelf-dev liblzo2-dev libxml2-dev \
-            zlib1g-dev libc6:i386 libstdc++6:i386 zlib1g:i386 lib32z1
+            pkg-config bc zip unzip xz-utils cpio rsync file git \
+            libncurses5-dev libncurses5 libssl-dev libelf-dev liblzo2-dev libxml2-dev \
+            zlib1g-dev libc6:i386 libstdc++6:i386 zlib1g:i386 lib32z1 lib32z1-dev \
+            lib32stdc++6 libelf-dev:i386 libelf1:i386 \
+            imagemagick pngquant cmake intltool autopoint
 
       - name: Clone asuswrt source
         run: |
           git clone --depth 1 "$SOURCE_REPO" asuswrt
           du -sh asuswrt
 
-      - name: Patch K2P B1 GPIO
-        if: ${{ inputs.gpio_patch }}
+      - name: Patch K2P B1
+        if: ${{ inputs.adapt }}
         run: bash patch/apply-k2p-b1.sh asuswrt
+
+      - name: Show patched lines
+        if: ${{ inputs.adapt }}
+        run: |
+          echo "--- target.mak ---"
+          grep -n 'RT-AC1200G+ :=' asuswrt/release/src-rt/target.mak | cut -c1-160
+          echo "--- GPIO ---"
+          grep -n 'btn_rst_gpio\|btn_wps_gpio\|led_pwr_gpio\|led_wps_gpio\|led_usb_gpio' \
+            asuswrt/release/src/router/rc/init.c | sed -n '1,12p'
+          echo "--- ports ---"
+          grep -n 'ports\[SWPORT_COUNT\] = { 4, 0, 1, 2, 3, 8 }' \
+            asuswrt/release/src/router/rc/sysdeps/init-broadcom.c
 
       - name: Build firmware
         run: |
@@ -81,8 +96,14 @@ jobs:
           name: K2P B1 ${{ env.BUILD_DATE }}
           artifacts: "out/*.trx"
           body: |
-            K2P B1（博通 BCM47189）固件，基于华硕 RT-AC1200G+ GPL 源码编译。
-            编译参数 = 官方默认，未加任何插件。
+            K2P B1（博通 BCM47189，16MB Flash / 128MB RAM），基于华硕 RT-AC1200G+ GPL 源码编译。
+
+            编译参数已按恩山帖 thread-521443 / thread-698671 改造：
+            - 裁掉 USB / SAMBA / FTP / 打印机 / 媒体服务 / PARENTAL2，去掉在线更新入口
+            - GPIO、端口顺序（WAN 在背板最右）、2.4G 与 LAN 同 MAC 问题、5G 信道重复、默认 NTP（ntp1.aliyun.com）
+            - 界面机型显示为 K2P，语言只保留简体中文 + 英文
+
+            首次刷机用 CFE miniweb（PC 固定 192.168.2.2/24，复位后上电）。
           allowUpdates: true
           omitBodyDuringUpdate: true
           removeArtifacts: true
