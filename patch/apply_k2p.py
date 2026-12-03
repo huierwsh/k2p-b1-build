@@ -23,12 +23,15 @@ DEFAULTS = f"{ROOT}/release/src/router/shared/defaults.c"
 BOARD_NS = f"{ROOT}/release/src-rt-9.x/src/linux/linux-2.6.36/arch/arm/mach-brcm-hnd/board_ns.c"
 PPPD_EAP = f"{ROOT}/release/src/router/pppd/pppd/eap.c"
 
+# 注意：HTTPS 必须 =y。51610 的 httpd/web.c:22184 里 ej_get_header_info() 裸引用 do_ssl，
+# 而 do_ssl 的声明在 #ifdef RTCONFIG_HTTPS 内；设 HTTPS=n 会直接报 undeclared。
+# 原厂 RT-AC1200G_BASE 本身就是 HTTPS=y。
 K2P_TARGET = (
     'export RT-AC1200G+ := IPV6SUPP=y ARM=y BCM57=n AUTODICT=y BBEXTRAS=y EBTABLES=y '
     'PARENTAL2=n GRO=y APP="none" DNSMQ=y SHP=y NVRAM_64K=y RTAC1200G=y BCMWL6=y BCMWL6A=y '
     'TUNEK="n" BCM5301X=n LANWAN_LED=n OPTIMIZE_XBOX=n MDNS=y DUMP_OOPS_MSG=y DEBUGFS=n '
     'BCM9=y TEMPROOTFS=y BTN_WPS_ALLLED=n BTN_WPS_RST=y REBOOT_SCHEDULE=y JFFS2=y JFFS2LOG=n '
-    'HTTPS=n SSH=y ODMPID=n LAN50=y ATCOVER=n GETREALIP=n SW_HW_AUTH=y NATNL_AIHOME=n UTF8_SSID=y '
+    'HTTPS=y SSH=y ODMPID=n LAN50=y ATCOVER=n GETREALIP=n SW_HW_AUTH=y NATNL_AIHOME=n UTF8_SSID=y '
     'NO_USBSTORAGE=y NO_SAMBA=y NO_FTP=y NOIPTV=y BUILD_NAME="RT-AC1200G+" VPNC=n PROXYSTA=y '
     'NEW_USER_LOW_RSSI=y REPEATER=y DISABLE_REPEATER_UI=y MULTICASTIPTV=n QUAGGA=y\n'
 )
@@ -88,12 +91,11 @@ def locate_chanspec():
                 return p
         except OSError:
             pass
-    # 定位失败时把现场打出来，方便定位
     d = f"{ROOT}/release/src/router/www/sysdep"
     if os.path.isdir(d):
         names = sorted(os.listdir(d))
-        print(f"[!] {d} 下有 {len(names)} 个机型目录，含 RT-AC 的：", [n for n in names if 'RT-AC' in n][:10])
-    d2 = f"{ROOT}/release/src/router/www/sysdep/RT-AC66U" 
+        print(f"[!] {d} 下有 {len(names)} 个机型目录，含 RT-AC 的：", [n for n in names if "RT-AC" in n][:10])
+    d2 = f"{ROOT}/release/src/router/www/sysdep/RT-AC66U"
     if os.path.isdir(d2):
         print(f"[!] {d2} 下：", sorted(os.listdir(d2)))
     return None
