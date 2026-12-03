@@ -1,0 +1,8 @@
+# 设备侧真实 GPIO 值，因人而异，不提交
+patch/k2p-b1.env
+
+# 本地构建产物
+asuswrt/
+out/
+*.trx
+*.log
