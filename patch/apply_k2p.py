@@ -2,7 +2,7 @@
 # K2P B1 适配补丁：把华硕 RT-AC1200G+ 源码改成 K2P B1(博通 BCM47189) 可用
 # 用法: python3 patch/apply_k2p.py <asuswrt根目录>
 # GPIO 可用环境变量覆盖: BTN_RST_GPIO / BTN_WPS_GPIO / LED_PWR_GPIO / LED_WPS_GPIO / LED_USB_GPIO
-# 值来自恩山帖 thread-521443 / thread-698671
+# 分区保留可用 KEEP_FACTORY=0 关掉（默认开，与 spoon 2019/5/10 固件同策略）
 import os
 import re
 import sys
@@ -18,8 +18,9 @@ RC_H = f"{ROOT}/release/src/router/rc/rc.h"
 RC_C = f"{ROOT}/release/src/router/rc/rc.c"
 WWW_MAKEFILE = f"{ROOT}/release/src/router/www/Makefile"
 DICTCTRL = f"{ROOT}/release/src/router/tools/Lnx_AsusWrtDictPrep/dictctrl.txt"
-CHANSPEC = f"{ROOT}/release/src/router/www/sysdep/RT-AC66U/www/chanspec.js"
+CHANSPEC = f"{ROOT}/release/src/router/www/sysdeps/RT-AC66U/www/chanspec.js"
 DEFAULTS = f"{ROOT}/release/src/router/shared/defaults.c"
+BOARD_NS = f"{ROOT}/release/src-rt-9.x/src/linux/linux-2.6.36/arch/arm/mach-brcm-hnd/board_ns.c"
 
 K2P_TARGET = (
     'export RT-AC1200G+ := IPV6SUPP=y ARM=y BCM57=n AUTODICT=y BBEXTRAS=y EBTABLES=y '
@@ -221,6 +222,18 @@ def f_defaults(text):
     )
 
 
+# 12. board_ns.c —— linux 分区尾部让出 0x130000，保住原厂 mtd3-mtd6（含 Factory/MAC）
+def f_board_ns(text):
+    return re.subn(
+        r"(?m)^(\t\t)bcm947xx_flash_parts\[nparts\]\.offset = vmlz_off;\n",
+        r"\1/* K2P: 给原厂 mtd3-mtd6 让出 0x130000，否则 jffs2 会格式化掉 Factory/MAC */\n"
+        r"\1bcm947xx_flash_parts[nparts].size -= 0x130000;\n"
+        r"\1bcm947xx_flash_parts[nparts].offset = vmlz_off;\n",
+        text,
+        count=1,
+    )
+
+
 apply("target.mak 编译参数", TARGET_MAK, f_target)
 apply("init.c GPIO/功能", INIT_C, f_init_c)
 apply("init-broadcom.c 端口/MAC", INIT_BC, f_init_bc)
@@ -232,6 +245,12 @@ apply("www/Makefile 机型名", WWW_MAKEFILE, f_www_makefile)
 apply("dictctrl.txt 机型名", DICTCTRL, f_dictctrl)
 apply("chanspec.js 信道", CHANSPEC, f_chanspec)
 apply("defaults.c NTP", DEFAULTS, f_defaults)
+apply(
+    "board_ns.c 保留原厂分区",
+    BOARD_NS,
+    f_board_ns,
+    required=os.environ.get("KEEP_FACTORY", "1") != "0",
+)
 
 print("\n=== 补丁结果 ===")
 for name, res, path in report:
