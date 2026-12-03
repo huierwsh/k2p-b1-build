@@ -1,0 +1,88 @@
+name: Build K2P B1
+
+on:
+  workflow_dispatch:
+    inputs:
+      gpio_patch:
+        description: "打 K2P B1 GPIO 适配补丁（需先填 patch/k2p-b1.env）"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  SOURCE_REPO: https://github.com/clockzhong/ASUSWRT_RT-AC1200GPlus.git
+  MODEL: RT-AC1200G+
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 300
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare
+        run: |
+          echo "BUILD_DATE=$(date +%Y%m%d)" >> $GITHUB_ENV
+          df -h / | tail -1
+          nproc
+
+      - name: Install dependencies
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bison flex gawk gettext autoconf automake libtool \
+            pkg-config bc zip unzip xz-utils cpio rsync file \
+            libncurses5-dev libssl-dev libelf-dev liblzo2-dev libxml2-dev \
+            zlib1g-dev libc6:i386 libstdc++6:i386 zlib1g:i386 lib32z1
+
+      - name: Clone asuswrt source
+        run: |
+          git clone --depth 1 "$SOURCE_REPO" asuswrt
+          du -sh asuswrt
+
+      - name: Patch K2P B1 GPIO
+        if: ${{ inputs.gpio_patch }}
+        run: bash patch/apply-k2p-b1.sh asuswrt
+
+      - name: Build firmware
+        run: |
+          cd asuswrt/release/src-rt-9.x/src
+          export PATH="$PWD/toolchains/hndtools-arm-linux-2.6.36-uclibc-4.5.3/bin:$PATH"
+          arm-linux-gcc -v 2>&1 | tail -2 || true
+          set -o pipefail
+          make "$MODEL" 2>&1 | tee /tmp/build.log
+
+      - name: Collect output
+        if: always()
+        run: |
+          mkdir -p out
+          find asuswrt -type f -name '*.trx' -size +1M -exec cp -v {} out/ \; || true
+          cp /tmp/build.log out/build.log || true
+          ls -lh out || true
+
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: K2P-B1-${{ env.BUILD_DATE }}-${{ github.run_number }}
+          path: out/
+          if-no-files-found: warn
+
+      - name: Publish release
+        if: success()
+        uses: ncipollo/release-action@v1
+        with:
+          tag: k2p-b1-${{ env.BUILD_DATE }}-${{ github.run_number }}
+          name: K2P B1 ${{ env.BUILD_DATE }}
+          artifacts: "out/*.trx"
+          body: |
+            K2P B1（博通 BCM47189）固件，基于华硕 RT-AC1200G+ GPL 源码编译。
+            编译参数 = 官方默认，未加任何插件。
+          allowUpdates: true
+          omitBodyDuringUpdate: true
+          removeArtifacts: true
