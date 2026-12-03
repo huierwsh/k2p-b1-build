@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       adapt:
-        description: "打 K2P B1 适配补丁（GPIO/端口顺序/裁 USB/机型名/中英文/NTP）"
+        description: "打 K2P B1 适配补丁（GPIO/端口顺序/裁 USB/机型名/中英文/NTP/分区）"
         type: boolean
         default: true
 
@@ -47,6 +47,11 @@ jobs:
         run: |
           git clone --depth 1 "$SOURCE_REPO" asuswrt
           du -sh asuswrt
+          echo "--- 源码树探底 ---"
+          git -C asuswrt log --oneline -1
+          ls asuswrt/release/src/router/www/sysdep | head -8
+          ls -la "asuswrt/release/src/router/www/sysdep/RT-AC66U" 2>/dev/null | head -8 || echo "无 RT-AC66U 目录"
+          find asuswrt/release/src/router/www -name 'chanspec.js' 2>/dev/null | head -12 || true
 
       - name: Patch K2P B1
         if: ${{ inputs.adapt }}
@@ -62,7 +67,12 @@ jobs:
             asuswrt/release/src/router/rc/init.c | sed -n '1,12p'
           echo "--- ports ---"
           grep -n 'ports\[SWPORT_COUNT\] = { 4, 0, 1, 2, 3, 8 }' \
-            asuswrt/release/src/router/rc/sysdeps/init-broadcom.c
+            asuswrt/release/src/router/rc/sysdeps/init-broadcom.c || true
+          echo "--- 分区 ---"
+          grep -n '0x130000' \
+            asuswrt/release/src-rt-9.x/src/linux/linux-2.6.36/arch/arm/mach-brcm-hnd/board_ns.c || true
+          echo "--- CVE-2020-8597 ---"
+          grep -n 'CVE-2020-8597' asuswrt/release/src/router/pppd/pppd/eap.c || true
 
       - name: Build firmware
         run: |
@@ -77,7 +87,7 @@ jobs:
         run: |
           mkdir -p out
           find asuswrt -type f -name '*.trx' -size +1M -exec cp -v {} out/ \; || true
-          cp /tmp/build.log out/build.log || true
+          if [ -f /tmp/build.log ]; then cp /tmp/build.log out/build.log; else echo "没有 build.log（编译步骤未执行）" > out/build.log; fi
           ls -lh out || true
 
       - name: Upload artifact
@@ -96,14 +106,11 @@ jobs:
           name: K2P B1 ${{ env.BUILD_DATE }}
           artifacts: "out/*.trx"
           body: |
-            K2P B1（博通 BCM47189，16MB Flash / 128MB RAM），基于华硕 RT-AC1200G+ GPL 源码编译。
+            K2P B1（博通 BCM47189，16MB Flash / 128MB RAM），基于华硕 RT-AC1200G+ GPL 382.51610 编译。
 
-            编译参数已按恩山帖 thread-521443 / thread-698671 改造：
-            - 裁掉 USB / SAMBA / FTP / 打印机 / 媒体服务 / PARENTAL2，去掉在线更新入口
-            - GPIO、端口顺序（WAN 在背板最右）、2.4G 与 LAN 同 MAC 问题、5G 信道重复、默认 NTP（ntp1.aliyun.com）
-            - 界面机型显示为 K2P，语言只保留简体中文 + 英文
+            已按恩山帖改造：裁 USB/SAMBA/FTP/打印/媒体服务、GPIO、端口顺序、2.4G 与 LAN MAC、5G 信道重复、默认 NTP、界面显示 K2P 且只留中英文；linux 分区尾部让出 0x130000 保留原厂 Factory（MAC 自动正确）；修 pppd CVE-2020-8597。
 
-            首次刷机用 CFE miniweb（PC 固定 192.168.2.2/24，复位后上电）。
+            首次刷机走 CFE miniweb（PC 固定 192.168.2.2/24，复位后上电），刷完必须初始化一次。
           allowUpdates: true
           omitBodyDuringUpdate: true
           removeArtifacts: true
