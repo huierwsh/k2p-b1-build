@@ -15,6 +15,7 @@ env:
   SOURCE_REPO: https://github.com/clockzhong/ASUSWRT_RT-AC1200GPlus.git
   MODEL: RT-AC1200G+
   TOOLCHAIN: toolchains/hndtools-arm-linux-2.6.36-uclibc-4.5.3
+  BUILD_IMAGE: ubuntu:16.04
 
 jobs:
   build:
@@ -30,19 +31,7 @@ jobs:
           echo "BUILD_DATE=$(date +%Y%m%d)" >> $GITHUB_ENV
           df -h / | tail -1
           nproc
-          python3 -V
-
-      - name: Install dependencies
-        run: |
-          sudo dpkg --add-architecture i386
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            build-essential bison flex gawk gettext autoconf automake libtool \
-            pkg-config bc zip unzip xz-utils cpio rsync file git \
-            libncurses5-dev libncurses5 libssl-dev libelf-dev liblzo2-dev libxml2-dev \
-            zlib1g-dev libc6:i386 libstdc++6:i386 zlib1g:i386 lib32z1 lib32z1-dev \
-            lib32stdc++6 libelf-dev:i386 libelf1:i386 \
-            imagemagick pngquant cmake intltool autopoint
+          docker --version
 
       - name: Clone asuswrt source
         run: |
@@ -75,23 +64,53 @@ jobs:
           echo "--- CVE-2020-8597 ---"
           grep -n 'CVE-2020-8597' asuswrt/release/src/router/pppd/pppd/eap.c || true
 
-      - name: Build firmware
+      - name: Build firmware (ubuntu 16.04 container)
         run: |
-          cd asuswrt/release/src-rt-9.x/src
-          export PATH="$PWD/$TOOLCHAIN/bin:$PATH"
-          # 工具链自带的 autoconf 只有 m4 宏、没有 Autom4te/*.pm，Perl 找不到模块
-          export PERL5LIB="/usr/share/autoconf${PERL5LIB:+:$PERL5LIB}"
-          ls -l /usr/share/autoconf/Autom4te/ChannelDefs.pm || echo "警告：系统缺少 autom4te 模块"
-          arm-linux-gcc -v 2>&1 | tail -2 || true
-          set -o pipefail
-          make "$MODEL" 2>&1 | tee /tmp/build.log
+          mkdir -p out
+          docker pull "$BUILD_IMAGE"
+          docker run --rm \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            -e MODEL="$MODEL" -e TOOLCHAIN="$TOOLCHAIN" \
+            -v "$PWD:/work" -w /work \
+            "$BUILD_IMAGE" bash -c '
+              set -e
+              # xenial 已 EOL，官方源搬到 old-releases
+              cat > /etc/apt/sources.list <<EOF
+          deb http://old-releases.ubuntu.com/ubuntu/ xenial main restricted universe multiverse
+          deb http://old-releases.ubuntu.com/ubuntu/ xenial-updates main restricted universe multiverse
+          deb http://old-releases.ubuntu.com/ubuntu/ xenial-security main restricted universe multiverse
+          EOF
+              export DEBIAN_FRONTEND=noninteractive
+              dpkg --add-architecture i386
+              apt-get update -qq
+              # 必需依赖
+              apt-get install -y --no-install-recommends \\
+                build-essential bison flex gawk gettext autoconf automake libtool pkg-config \\
+                bc zip unzip xz-utils cpio rsync file git ca-certificates \\
+                libncurses5-dev libssl-dev liblzo2-dev libxml2-dev zlib1g-dev cmake
+              # 32 位宿主库（工具链是 i386 ELF）+ 可选依赖，缺了不阻断
+              apt-get install -y --no-install-recommends \\
+                libc6:i386 libstdc++6:i386 zlib1g:i386 lib32z1 lib32z1-dev lib32stdc++6 \\
+                libelf-dev libelf-dev:i386 libelf1:i386 \\
+                imagemagick pngquant intltool autopoint \\
+                || echo "[warn] 可选依赖部分缺失，继续编译"
+              # 工具链自带 autoconf 只有 m4 宏，Perl 模块用系统那份
+              export PERL5LIB="/usr/share/autoconf${PERL5LIB:+:$PERL5LIB}"
+              cd asuswrt/release/src-rt-9.x/src
+              export PATH="$PWD/$TOOLCHAIN/bin:$PATH"
+              gcc --version | head -1
+              arm-linux-gcc -v 2>&1 | tail -2 || true
+              set -o pipefail
+              make "$MODEL" 2>&1 | tee /work/out/build.log
+              chown -R "$HOST_UID:$HOST_GID" /work/out /work/asuswrt || true
+            '
 
       - name: Collect output
         if: always()
         run: |
           mkdir -p out
           find asuswrt -type f -name '*.trx' -size +1M -exec cp -v {} out/ \; || true
-          if [ -f /tmp/build.log ]; then cp /tmp/build.log out/build.log; else echo "没有 build.log（编译步骤未执行）" > out/build.log; fi
+          if [ ! -f out/build.log ]; then echo "没有 build.log（容器未跑到 make）" > out/build.log; fi
           ls -lh out || true
 
       - name: Upload artifact
@@ -113,6 +132,8 @@ jobs:
             K2P B1（博通 BCM47189，16MB Flash / 128MB RAM），基于华硕 RT-AC1200G+ GPL 382.51610 编译。
 
             已按恩山帖改造：裁 USB/SAMBA/FTP/打印/媒体服务、GPIO、端口顺序、2.4G 与 LAN MAC、5G 信道重复、默认 NTP、界面显示 K2P 且只留中英文；linux 分区尾部让出 0x130000 保留原厂 Factory（MAC 自动正确）；修 pppd CVE-2020-8597。
+
+            编译环境：ubuntu:16.04 容器（gcc 5.4 / autoconf 2.69 / automake 1.15）。
 
             首次刷机走 CFE miniweb（PC 固定 192.168.2.2/24，复位后上电），刷完必须初始化一次。
           allowUpdates: true
