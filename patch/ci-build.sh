@@ -31,6 +31,21 @@ export PERL5LIB="/usr/share/autoconf${PERL5LIB:+:$PERL5LIB}"
 cd /work/asuswrt/release/src-rt-9.x/src
 export PATH="$PWD/${TOOLCHAIN}/bin:$PATH"
 
+# 工具链自带的 autotools 只打包了 m4/am 宏，缺 Autom4te/Automake 的 Perl 模块，
+# 用它们会死在 BEGIN 阶段；统一换成系统那套（aclocal/autoreconf 找系统版本）
+TC="$PWD/${TOOLCHAIN}"
+for f in aclocal aclocal-1.11 aclocal-1.12 aclocal-1.15 \
+         autoconf autoconf-2.61 autoconf-2.69 autoheader autom4te autoreconf \
+         automake automake-1.11 automake-1.12 automake-1.15 libtoolize m4; do
+  if [ -e "$TC/bin/$f" ]; then
+    mv "$TC/bin/$f" "$TC/bin/$f.disabled"
+  fi
+done
+echo "--- 实际使用的 autotools ---"
+which aclocal autoconf automake autoreconf
+autoconf --version | head -1
+automake --version | head -1
+
 gcc --version | head -1
 arm-linux-gcc -v 2>&1 | tail -2 || true
 
