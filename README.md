@@ -1,53 +1,48 @@
 # k2p-b1-build
 
-斐讯 K2P **博通版（B1，BCM47189）**的固件自动编译仓库。
+斐讯 K2P 博通版（B1 / BCM47189，16MB Flash / 128MB RAM）自建固件流水线。
 
-硬件是博通那一套，Padavan / OpenWrt 都进不去（无线驱动闭源），所以这里编的是
-**华硕 RT-AC1200G+ 的 GPL 源码**——K2P B1 的硬件跟 RT-AC1200G+ 基本同源，
-市面上的 K2P 博通固件（梅林、K2P_B1_ASUSWRT）也都是从这份源码出来的。
+Padavan 只支持 MTK/Ralink，博通机只能走华硕 GPL 源码。这里以 **RT-AC1200G+**（同为 BCM47189 + BCM43227/BCM43c8）为基底，用补丁改成 K2P B1，GitHub Actions 一键出 `.trx`。
 
 ## 怎么出固件
 
-1. 进 Actions → `Build K2P B1` → **Run workflow**
-2. 首次跑把 `gpio_patch` 留着 `false`（先拿到和社区版一致的“纯净”固件）
-3. 等 40~60 分钟
-4. 产物：
-   - **Releases**：tag `k2p-b1-<日期>-<run号>`，下 `.trx` 直接刷
-   - **Artifacts**：`K2P-B1-<日期>-<run号>`，含 `.trx` 和 `build.log`（编译失败先看这个）
+1. 进 `Actions` → `Build K2P B1` → `Run workflow`
+2. `adapt` 保持 `true`（打 K2P B1 适配补丁）
+3. 约 20–40 分钟后到 `Releases` 下载 `k2p-b1-<日期>-<序号>`
 
-只挂了 `workflow_dispatch`，不点按钮不会编，也不会发版。
+第一次跑大概率会在依赖/工具链环节挂（2016 年的构建系统在 ubuntu-22.04 上水土不服），把 `build.log` 丢给我继续修。
 
-## 固件口径
+## 补丁改了什么（`patch/apply_k2p.py`，11 处）
 
-- 源码：`clockzhong/ASUSWRT_RT-AC1200GPlus`（官方 GPL 300438251610 的完整镜像）
-- 编译：`release/src-rt-9.x/src` 下 `make RT-AC1200G+`
-- 工具链：源码自带 `toolchains/hndtools-arm-linux-2.6.36-uclibc-4.5.3`（32 位），
-  runner 上装了 i386 库才能跑
-- 插件：没加，编出来就是官方那套（无去广告、无代理插件）
+| 位置 | 改动 | 为什么 |
+| --- | --- | --- |
+| `release/src-rt/target.mak` | 重写 `RT-AC1200G+` 编译行：删 USB/SAMBA/FTP/打印/媒体服务/PARENTAL2、HTTPS=n、只中英文、加 `NO_USBSTORAGE` | K2P 无 USB 口，留着编不过或起不来 |
+| `rc/init.c` | GPIO：复位 9、WPS 7、电源灯 3、WPS 灯 10、USB 灯 11 | 原 AC1200G+ 的 GPIO 在 K2P 上对不上，按键/LED 全乱 |
+| `rc/init.c` | 去 `usbX1`，去 `update` 加 `noupdate` | 界面不要 USB 图标；华硕服务器不认识 K2P，别去拉固件 |
+| `rc/sysdeps/init-broadcom.c` | 端口 `{0,1,2,3,4,8}` → `{4,0,1,2,3,8}` | K2P 背板 WAN 在最右，不改 LAN/WAN 反着 |
+| `rc/sysdeps/init-broadcom.c` | 注释 `0:macaddr = et0macaddr` | 不改 2.4G 和 LAN 同 MAC，重启后 2.4G 死 |
+| `rc/watchdog.c` | USB3 掉电检查短路 | USB 裁掉后 `stop_usb_program` 没实现，链接报错 |
+| `rc/Makefile`、`rc.h`、`rc.c` | 不编 `conn_diag`、去声明与命令表 | 同上，USB 诊断模块依赖已裁掉的符号 |
+| `www/Makefile` | `LnxDictPrep` / `gendict.pl` 传 `K2P` | 界面机型名显示 K2P |
+| `tools/Lnx_AsusWrtDictPrep/dictctrl.txt` | 追加 `[MODEL] K2P / EN,CN` | 同上，不注册就退化成英文序号 |
+| `www/sysdep/RT-AC66U/www/chanspec.js` | `indexOf(...) != -1` → `== 0` | 5G 信道列表判断写错，页面上信道重复 |
+| `shared/defaults.c` | `ntp_server0` → `ntp1.aliyun.com` | 默认 NTP 在国内不通，时间不对 |
 
-## GPIO 补丁（可选）
-
-K2P B1 的 reset / WPS 按键、电源 / WPS 灯，GPIO 编号跟 RT-AC1200G+ 不一定相同。
-要改就：
-
-1. 在有 SSH 的机器上拿真值：`nvram get btn_rst_gpio`、`btn_wps_gpio`、`led_pwr_gpio`、`led_wps_gpio`
-2. `cp patch/k2p-b1.env.example patch/k2p-b1.env`，把值填进去
-3. 提交，然后 Run workflow 时把 `gpio_patch` 勾上
-
-`k2p-b1.env` 已在 `.gitignore` 里，不会误提交。脚本会打印替换前后对照，编完看一眼日志就知道改没改对。
+GPIO 默认值已按恩山帖实测值写死，要改就看 `patch/k2p-b1.env.example`。
 
 ## 刷机
 
-- 已经是梅林 / 华硕固件：后台「系统管理 → 固件升级」直接刷
-- 原厂固件：先进 CFE miniweb（PC 固定 `192.168.2.2/24`，按住 Reset 上电），
-  用 tftp 把 `.trx` 放到 `192.168.2.2`，浏览器访问
-  `http://192.168.2.1/do.htm?cmd=flash+-noheader+192.168.2.2:<固件名>.trx+flash0.trx`，
-  然后等，千万别刷新或断电
-- 刷前建议备份各分区，至少备份 CFE / nvram
+1. 电脑固定 IP `192.168.2.2/24`
+2. 断电 → 按住复位不放 → 上电，等进入 CFE miniweb（`http://192.168.2.1`）
+3. 上传 `*.trx` 刷写，写完自动重启
 
-刷机有风险，刷坏了自己负责。
+原厂/官方固件首刷必须走 CFE；已经是华硕系固件的可以 Web 界面直刷。
+
+## 合规与出处
+
+源码来自 ASUS 官方 GPL（`300438251610`），参数来自恩山论坛 `thread-521443`、`thread-698671`。
 
 ## 相关仓库
 
-- `huierwsh/padavan`：K2P **A1/A2（MT7621）** + 小睿 M1 的 4.4 固件，与本仓库**不能互刷**
-- `huierwsh/Padavan-build`：小米路由青春版 MI-NANO（MT7628）的 padavan-ng 流水线
+- `huierwsh/padavan` — 小睿家庭云 M1（MT7621A，4.4 内核）
+- `huierwsh/Padavan-build` — 小米路由青春版 MI-NANO（MT7628，padavan-ng）
