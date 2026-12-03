@@ -21,6 +21,7 @@ DICTCTRL = f"{ROOT}/release/src/router/tools/Lnx_AsusWrtDictPrep/dictctrl.txt"
 CHANSPEC = f"{ROOT}/release/src/router/www/sysdeps/RT-AC66U/www/chanspec.js"
 DEFAULTS = f"{ROOT}/release/src/router/shared/defaults.c"
 BOARD_NS = f"{ROOT}/release/src-rt-9.x/src/linux/linux-2.6.36/arch/arm/mach-brcm-hnd/board_ns.c"
+PPPD_EAP = f"{ROOT}/release/src/router/pppd/pppd/eap.c"
 
 K2P_TARGET = (
     'export RT-AC1200G+ := IPV6SUPP=y ARM=y BCM57=n AUTODICT=y BBEXTRAS=y EBTABLES=y '
@@ -72,7 +73,7 @@ def apply(name, path, fn, required=True):
     report.append((name, f"改了 {n} 处", path))
 
 
-# 1. target.mak —— K2P 精简编译参数（去 USB / SAMBA / FTP / 打印 / 媒体服务 / 在线更新 / PARENTAL2）
+# 1. target.mak —— K2P 精简编译参数
 def f_target(text):
     pattern = re.compile(
         r"export RT-AC1200G\+ := \$\(RT-AC1200G_BASE\)[^\n]*\n"
@@ -81,7 +82,7 @@ def f_target(text):
     return pattern.subn(K2P_TARGET, text, count=1)
 
 
-# 2. init.c —— 按键/LED GPIO、去掉 usbX1、去掉在线更新入口
+# 2. init.c —— GPIO、去 usbX1、去 update
 def block_rtac1200gp(text):
     start = text.find("case MODEL_RTAC1200G:\n\tcase MODEL_RTAC1200GP:")
     if start < 0:
@@ -137,7 +138,7 @@ def f_init_bc(text):
     return text, changed
 
 
-# 5. watchdog.c —— USB3 强制掉电检查短路（USB 已从编译里去掉，否则链接找不到 stop_usb_program）
+# 5. watchdog.c —— USB3 掉电检查短路
 def f_watchdog(text):
     return re.subn(
         r"(\n\t)if \(u3_chk_life < 20\) \{",
@@ -147,7 +148,7 @@ def f_watchdog(text):
     )
 
 
-# 6. rc/Makefile —— 不编 conn_diag（USB 诊断）
+# 6. rc/Makefile —— 不编 conn_diag
 def f_rc_makefile(text):
     text, n1 = re.subn(
         r"(?m)^OBJS \+= \$\(if \$\(wildcard conn_diag\.c\),conn_diag\.o,prebuild/conn_diag\.o\)",
@@ -200,14 +201,14 @@ def f_www_makefile(text):
     return text, n1 + n2
 
 
-# 9. dictctrl.txt —— 注册 K2P 机型名，只留中英文
+# 9. dictctrl.txt —— 注册 K2P 机型名
 def f_dictctrl(text):
     if "[MODEL]\nK2P\n" in text:
         return text, 1
     return text.replace("[END]", "[MODEL]\nK2P\nEN,CN\n\n[END]", 1), 1
 
 
-# 10. chanspec.js —— 修信道列表 indexOf 判断（!= -1 应为 == 0）
+# 10. chanspec.js —— 修信道列表 indexOf 判断
 def f_chanspec(text):
     return re.subn(r"indexOf\(_cur_channel\) != -1", "indexOf(_cur_channel) == 0", text)
 
@@ -222,7 +223,7 @@ def f_defaults(text):
     )
 
 
-# 12. board_ns.c —— linux 分区尾部让出 0x130000，保住原厂 mtd3-mtd6（含 Factory/MAC）
+# 12. board_ns.c —— linux 分区尾部让出 0x130000，保住原厂 mtd3-mtd6（Factory/MAC）
 def f_board_ns(text):
     return re.subn(
         r"(?m)^(\t\t)bcm947xx_flash_parts\[nparts\]\.offset = vmlz_off;\n",
@@ -231,6 +232,15 @@ def f_board_ns(text):
         r"\1bcm947xx_flash_parts[nparts].offset = vmlz_off;\n",
         text,
         count=1,
+    )
+
+
+# 13. pppd/eap.c —— CVE-2020-8597 (rhostname 栈溢出)，两处 MD5-Challenge/Response
+def f_eap(text):
+    return re.subn(
+        r"if \(vallen >= len \+ sizeof \(rhostname\)\) \{",
+        "if (len - vallen >= sizeof (rhostname)) { /* CVE-2020-8597 */",
+        text,
     )
 
 
@@ -251,6 +261,7 @@ apply(
     f_board_ns,
     required=os.environ.get("KEEP_FACTORY", "1") != "0",
 )
+apply("pppd/eap.c CVE-2020-8597", PPPD_EAP, f_eap, required=False)
 
 print("\n=== 补丁结果 ===")
 for name, res, path in report:
