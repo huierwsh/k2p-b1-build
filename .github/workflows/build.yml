@@ -74,27 +74,24 @@ jobs:
             -v "$PWD:/work" -w /work \
             "$BUILD_IMAGE" bash -c '
               set -e
-              # xenial 已 EOL，官方源搬到 old-releases
-              cat > /etc/apt/sources.list <<EOF
-          deb http://old-releases.ubuntu.com/ubuntu/ xenial main restricted universe multiverse
-          deb http://old-releases.ubuntu.com/ubuntu/ xenial-updates main restricted universe multiverse
-          deb http://old-releases.ubuntu.com/ubuntu/ xenial-security main restricted universe multiverse
-          EOF
               export DEBIAN_FRONTEND=noninteractive
+              # 16.04 走 ESM，包仍在 archive.ubuntu.com；万一不可用再退 old-releases
+              if ! apt-get update -qq; then
+                echo "[warn] 默认源不可用，切 old-releases"
+                sed -i -E "s#https?://(archive|security)\\.ubuntu\\.com/ubuntu#http://old-releases.ubuntu.com/ubuntu#g" /etc/apt/sources.list
+                apt-get update -qq
+              fi
               dpkg --add-architecture i386
               apt-get update -qq
-              # 必需依赖
               apt-get install -y --no-install-recommends \\
                 build-essential bison flex gawk gettext autoconf automake libtool pkg-config \\
                 bc zip unzip xz-utils cpio rsync file git ca-certificates \\
                 libncurses5-dev libssl-dev liblzo2-dev libxml2-dev zlib1g-dev cmake
-              # 32 位宿主库（工具链是 i386 ELF）+ 可选依赖，缺了不阻断
               apt-get install -y --no-install-recommends \\
                 libc6:i386 libstdc++6:i386 zlib1g:i386 lib32z1 lib32z1-dev lib32stdc++6 \\
                 libelf-dev libelf-dev:i386 libelf1:i386 \\
                 imagemagick pngquant intltool autopoint \\
                 || echo "[warn] 可选依赖部分缺失，继续编译"
-              # 工具链自带 autoconf 只有 m4 宏，Perl 模块用系统那份
               export PERL5LIB="/usr/share/autoconf${PERL5LIB:+:$PERL5LIB}"
               cd asuswrt/release/src-rt-9.x/src
               export PATH="$PWD/$TOOLCHAIN/bin:$PATH"
